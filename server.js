@@ -3,10 +3,14 @@ const express = require('express');
 const path = require('path');
 const app = express();
 const PORT = process.env.PORT || 10000;
+const ROOT = __dirname;
 app.disable('x-powered-by');
 app.use(express.json({ limit: '256kb' }));
-app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
 const gussRate = new Map();
+
+// Solo se publican estos dos archivos. El resto del proyecto queda privado.
+app.get(['/', '/index.html'], (_req, res) => res.sendFile(path.join(ROOT, 'index.html')));
+app.get('/config.js', (_req, res) => res.sendFile(path.join(ROOT, 'config.js')));
 
 app.get('/api/status', (_req, res) => res.json({
   ok: true,
@@ -14,8 +18,8 @@ app.get('/api/status', (_req, res) => res.json({
   payments: 'disabled_until_provider_authorization'
 }));
 
-// La clave de Gemini solo existe en el servidor (variable GEMINI_API_KEY).
-// El historial lo conserva el cliente y envía una ventana limitada para mantener continuidad.
+const SYSTEM = 'Eres GUSS, el asistente oficial de GusGus. Habla siempre en español, breve y claro, y conserva el contexto de la conversación. GusGus no es una tienda: es un intermediario del dinero. Comprador y vendedor se contactan por otros medios (WhatsApp, redes sociales) y usan GusGus para proteger el pago. El vendedor crea el trato con fotos del producto y comparte un código GG-XXXXXXXX con el comprador; el comprador lo escribe, revisa y acepta. Luego paga a la cuenta del administrador (CCI o QR) y sube el comprobante. Solo cuando el administrador verifica que el dinero llegó, el monto aparece como retenido. El vendedor envía el producto y sube la foto del recibo de envío; el comprador sube fotos de lo recibido y confirma. Después el administrador desembolsa al vendedor. La comisión total es configurable y se divide 50/50 entre comprador y vendedor. También hay reventa de entradas para eventos y conciertos con vendedores verificados. No afirmes que un pago o transferencia real ocurrió sin la verificación del administrador. Nunca pidas contraseñas, códigos OTP ni claves privadas. Ayuda a detectar señales de estafa. Si no sabes algo, dilo claramente.';
+
 app.post('/api/guss', async (req, res) => {
   try {
     const auth = req.get('authorization') || '';
@@ -39,13 +43,15 @@ app.post('/api/guss', async (req, res) => {
       role: m.role === 'model' ? 'model' : 'user',
       parts: [{ text: String(m.text || '').slice(0, 3500) }]
     })).filter(m => m.parts[0].text.trim());
+    while (contents.length && contents[0].role === 'model') contents.shift();
     if (!contents.length || contents[contents.length - 1].role !== 'user') {
       return res.status(400).json({ error: 'Escribe un mensaje para GUSS.' });
     }
-    const upstream = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+    const model = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+    const upstream = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        system_instruction: { parts: [{ text: 'Eres GUSS, el asistente oficial de GusGus. Habla siempre en español, conserva el contexto de la conversación, explica cómo comprar, vender y crear tratos, aclara la comisión configurada y ayuda a detectar señales de estafa. No afirmes que un pago, custodia o transferencia real ocurrió sin confirmación del proveedor. En GusGus, el vendedor envía una propuesta con foto, precio, categoría, descripción y moneda PEN o USD; el comprador debe revisarla y aceptarla antes de crear el trato. La comisión total es configurable y se divide 50/50. Nunca pidas contraseñas, códigos OTP ni claves privadas. Si no sabes algo, dilo claramente.' }] },
+        system_instruction: { parts: [{ text: SYSTEM }] },
         contents,
         generationConfig: { temperature: 0.6, maxOutputTokens: 900 }
       })
@@ -63,5 +69,5 @@ app.post('/api/guss', async (req, res) => {
 
 app.get('/api/payments/status', (_req, res) => res.json({ enabled: false, message: 'Los pagos reales se habilitarán después de integrar y autorizar un proveedor.' }));
 app.post('/api/payments/checkout', (_req, res) => res.status(503).json({ error: 'Los pagos reales todavía no están habilitados.' }));
-app.get('*', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+app.get('*', (_req, res) => res.sendFile(path.join(ROOT, 'index.html')));
 app.listen(PORT, '0.0.0.0', () => console.log(`GusGus iniciado en puerto ${PORT}`));
